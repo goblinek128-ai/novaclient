@@ -1,16 +1,25 @@
 {
   "schemaVersion": 1,
-  "id": "novaclient",
+  "id": "nova",
   "version": "${version}",
-  "name": "Nova Client",
-  "description": "Module client with ClickGUI.",
+  "name": "NOVA CLIENT",
+  "description": "A clean, cosmetic client-side interface for Minecraft.",
+  "authors": [
+    "NOVA"
+  ],
   "environment": "client",
-  "entrypoints": { "client": ["com.nova.client.NovaClient"] },
-  "mixins": ["novaclient.mixins.json"],
+  "entrypoints": {
+    "client": [
+      "dev.nova.client.NovaClient"
+    ]
+  },
   "depends": {
     "fabricloader": ">=0.16.0",
     "minecraft": "~1.21.4",
     "java": ">=21",
     "fabric-api": "*"
-  }
+  },
+  "mixins": [
+    "nova-client.mixins.json"
+  ]
 }
