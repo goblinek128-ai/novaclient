@@ -34,7 +34,14 @@ public class TotemBot implements ClientModInitializer {
     private int playIndex = 0;
     private boolean hadHero = false;
 
-    // slot hotbaru, w ktorym byla butelka podczas nagrywania (-1 = brak picia w nagraniu)
+    // --- znacznik "tu pij Bad Omen" (klawisz L podczas nagrywania) ---
+    private boolean pendingMark = false;
+    private int drinkIndex = -1;      // indeks klatki, w ktorej bot ma pic (-1 = brak znacznika)
+    private boolean drinking = false; // bot wlasnie pije
+    private boolean drinkDone = false;
+    private int drinkTicks = 0;
+
+    // slot hotbaru, w ktorym byla butelka podczas nagrywania (-1 = brak)
     private int bottleSlot = -1;
     // slot, z ktorego bot faktycznie pije w tym przebiegu
     private int actualSlot = -1;
@@ -46,6 +53,7 @@ public class TotemBot implements ClientModInitializer {
 
     private KeyBinding recordKey;
     private KeyBinding playKey;
+    private KeyBinding markKey;
     private KeyBinding runNowKey;
 
     @Override
@@ -54,8 +62,10 @@ public class TotemBot implements ClientModInitializer {
                 new KeyBinding("key.totembot.record", GLFW.GLFW_KEY_J, "category.totembot"));
         playKey = KeyBindingHelper.registerKeyBinding(
                 new KeyBinding("key.totembot.play", GLFW.GLFW_KEY_K, "category.totembot"));
+        markKey = KeyBindingHelper.registerKeyBinding(
+                new KeyBinding("key.totembot.mark", GLFW.GLFW_KEY_L, "category.totembot"));
         runNowKey = KeyBindingHelper.registerKeyBinding(
-                new KeyBinding("key.totembot.runnow", GLFW.GLFW_KEY_L, "category.totembot"));
+                new KeyBinding("key.totembot.runnow", GLFW.GLFW_KEY_H, "category.totembot"));
 
         // wiadomosc "<gracz> has made the advancement [Hero of the Village]"
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
@@ -80,6 +90,7 @@ public class TotemBot implements ClientModInitializer {
 
         while (recordKey.wasPressed()) toggleRecord(mc);
         while (playKey.wasPressed()) togglePlay(mc);
+        while (markKey.wasPressed()) markDrink(mc);
         while (runNowKey.wasPressed()) runNow(mc);
 
         // wygrany raid = komunikat o osiagnieciu LUB nowy efekt Hero of the Village
@@ -113,18 +124,40 @@ public class TotemBot implements ClientModInitializer {
     private void toggleRecord(MinecraftClient mc) {
         if (state == State.RECORDING) {
             state = State.IDLE;
-            // slot z butelka = slot z pierwszej klatki, w ktorej trzymasz PPM
-            bottleSlot = -1;
-            for (Frame f : recording) {
-                if (f.use) { bottleSlot = f.slot; break; }
+            if (drinkIndex >= 0) {
+                // slot, w ktorym trzymasz butelke w momencie znacznika
+                bottleSlot = recording.get(drinkIndex).slot;
+                msg(mc, "Nagrano " + recording.size() + " tickow, picie w ticku " + drinkIndex);
+            } else {
+                // brak znacznika L: tryb awaryjny - slot z pierwszej klatki z PPM
+                bottleSlot = -1;
+                for (Frame f : recording) {
+                    if (f.use) { bottleSlot = f.slot; break; }
+                }
+                msg(mc, "Nagrano " + recording.size() + " tickow (bez znacznika L - pije tak jak nagrano)");
             }
-            msg(mc, "Nagrano " + recording.size() + " tickow (" + recording.size() / 20 + " s)");
         } else {
             if (state == State.PLAYING || state == State.WAITING) stopPlaying(mc);
             recording.clear();
+            drinkIndex = -1;
+            pendingMark = false;
             state = State.RECORDING;
-            msg(mc, "Nagrywanie... (J aby zakonczyc). Trzymaj butelke w rece przy piciu.");
+            msg(mc, "Nagrywanie... L = tu pij Bad Omen, J = koniec");
         }
+    }
+
+    // klawisz L: zaznacza moment picia (tylko podczas nagrywania)
+    private void markDrink(MinecraftClient mc) {
+        if (state != State.RECORDING) {
+            info(mc, "L dziala podczas nagrywania: wcisnij w momencie, w ktorym bot ma pic Bad Omen");
+            return;
+        }
+        if (drinkIndex >= 0) {
+            info(mc, "Moment picia jest juz zaznaczony (nagraj od nowa, zeby zmienic)");
+            return;
+        }
+        pendingMark = true;
+        info(mc, "Zaznaczono moment picia Bad Omen");
     }
 
     private void recordFrame(MinecraftClient mc, ClientPlayerEntity p) {
@@ -141,6 +174,10 @@ public class TotemBot implements ClientModInitializer {
         f.yaw = p.getYaw();
         f.pitch = p.getPitch();
         f.slot = p.getInventory().selectedSlot;
+        if (pendingMark) {
+            drinkIndex = recording.size();
+            pendingMark = false;
+        }
         recording.add(f);
     }
 
@@ -158,7 +195,7 @@ public class TotemBot implements ClientModInitializer {
             state = State.WAITING;
             hadHero = mc.player.hasStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE);
             advancementSeen = false;
-            msg(mc, "Czekam na wygrany raid... (K = wylacz, L = ruszaj teraz)");
+            msg(mc, "Czekam na wygrany raid... (K = wylacz, H = ruszaj teraz)");
         }
     }
 
@@ -172,9 +209,13 @@ public class TotemBot implements ClientModInitializer {
     private void startRun(MinecraftClient mc, ClientPlayerEntity p) {
         playIndex = 0;
         prepTicks = 0;
+        drinking = false;
+        drinkDone = false;
+        drinkTicks = 0;
         actualSlot = bottleSlot;
 
-        if (bottleSlot >= 0) {
+        // tryb awaryjny (bez znacznika): butelke szukamy od razu na starcie
+        if (drinkIndex < 0 && bottleSlot >= 0) {
             if (!prepareBottle(mc, p)) {
                 stopPlaying(mc);
                 msg(mc, "Brak Ominous Bottle w ekwipunku - bot wylaczony");
@@ -187,18 +228,18 @@ public class TotemBot implements ClientModInitializer {
     // znajduje butelke w ekwipunku i w razie potrzeby przenosi ja do hotbaru
     private boolean prepareBottle(MinecraftClient mc, ClientPlayerEntity p) {
         var inv = p.getInventory();
+        int target = bottleSlot >= 0 ? bottleSlot : 0;
 
         // 1) butelka juz jest w slocie z nagrania
-        if (isBottle(inv.getStack(bottleSlot))) {
-            actualSlot = bottleSlot;
-            info(mc, "Butelka w hotbarze, slot " + (actualSlot + 1));
+        if (isBottle(inv.getStack(target))) {
+            actualSlot = target;
             return true;
         }
         // 2) butelka jest w innym slocie hotbaru
         for (int h = 0; h < 9; h++) {
             if (isBottle(inv.getStack(h))) {
                 actualSlot = h;
-                info(mc, "Butelka w hotbarze, slot " + (h + 1) + " (zamiast " + (bottleSlot + 1) + ")");
+                info(mc, "Butelka w hotbarze, slot " + (h + 1));
                 return true;
             }
         }
@@ -206,10 +247,10 @@ public class TotemBot implements ClientModInitializer {
         for (int i = 9; i < 36; i++) {
             if (isBottle(inv.getStack(i))) {
                 mc.interactionManager.clickSlot(
-                        p.playerScreenHandler.syncId, i, bottleSlot, SlotActionType.SWAP, p);
-                actualSlot = bottleSlot;
+                        p.playerScreenHandler.syncId, i, target, SlotActionType.SWAP, p);
+                actualSlot = target;
                 prepTicks = 10; // chwila na synchronizacje z serwerem
-                info(mc, "Butelka z ekwipunku (slot " + i + ") przeniesiona do hotbaru, slot " + (bottleSlot + 1));
+                info(mc, "Butelka z ekwipunku (slot " + i + ") przeniesiona do hotbaru, slot " + (target + 1));
                 return true;
             }
         }
@@ -224,6 +265,8 @@ public class TotemBot implements ClientModInitializer {
     // ---------- odtwarzanie ----------
 
     private void playFrame(MinecraftClient mc, ClientPlayerEntity p) {
+        GameOptions o = mc.options;
+
         // czekamy az butelka dojdzie do hotbaru
         if (prepTicks > 0) {
             releaseAll(mc);
@@ -242,8 +285,43 @@ public class TotemBot implements ClientModInitializer {
             return;
         }
 
+        // ---- miejsce zaznaczone klawiszem L: pij Bad Omen ----
+        if (drinkIndex >= 0 && playIndex == drinkIndex && !drinkDone) {
+            Frame mk = recording.get(drinkIndex);
+
+            if (!drinking) {
+                releaseAll(mc);
+                if (!prepareBottle(mc, p)) {
+                    stopPlaying(mc);
+                    msg(mc, "Brak Ominous Bottle - bot wylaczony");
+                    return;
+                }
+                drinking = true;
+                drinkTicks = 0;
+                if (prepTicks > 0) return; // poczekaj na przeniesienie butelki
+            }
+
+            // stoimy w miejscu, trzymamy butelke i PPM
+            releaseAll(mc);
+            p.setYaw(mk.yaw);
+            p.setPitch(mk.pitch);
+            p.getInventory().selectedSlot = actualSlot;
+            o.useKey.setPressed(true);
+            drinkTicks++;
+
+            // koniec picia: skonczylo sie uzywanie przedmiotu (albo timeout)
+            if ((drinkTicks > 5 && !p.isUsingItem()) || drinkTicks > 80) {
+                o.useKey.setPressed(false);
+                drinking = false;
+                drinkDone = true;
+                if (!p.hasStatusEffect(StatusEffects.BAD_OMEN)) {
+                    info(mc, "Uwaga: po piciu nie widze efektu Bad Omen");
+                }
+            }
+            return;
+        }
+
         Frame f = recording.get(playIndex++);
-        GameOptions o = mc.options;
         o.forwardKey.setPressed(f.fwd);
         o.backKey.setPressed(f.back);
         o.leftKey.setPressed(f.left);
@@ -251,17 +329,18 @@ public class TotemBot implements ClientModInitializer {
         o.jumpKey.setPressed(f.jump);
         o.sneakKey.setPressed(f.sneak);
         o.sprintKey.setPressed(f.sprint);
-        o.useKey.setPressed(f.use);
+        // ze znacznikiem L: picie robi tylko bot w znaczonym miejscu, nagranego PPM nie odtwarzamy
+        o.useKey.setPressed(drinkIndex >= 0 ? false : f.use);
         p.setYaw(f.yaw);
         p.setPitch(f.pitch);
 
-        // gdy nagranie mialo w reku butelke, uzyj slotu, w ktorym ona teraz jest
         int slot = (bottleSlot >= 0 && (f.use || f.slot == bottleSlot)) ? actualSlot : f.slot;
         p.getInventory().selectedSlot = slot;
     }
 
     private void stopPlaying(MinecraftClient mc) {
         state = State.IDLE;
+        drinking = false;
         releaseAll(mc);
     }
 

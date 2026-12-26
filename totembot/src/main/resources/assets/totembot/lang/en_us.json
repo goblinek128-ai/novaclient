@@ -1,6 +1,7 @@
 {
   "key.totembot.record": "Record route",
   "key.totembot.play": "Wait for raid win, then run route",
+  "key.totembot.mark": "Mark drink Bad Omen moment (while recording)",
   "key.totembot.runnow": "Run route now",
   "category.totembot": "TotemBot"
 }
