@@ -1,0 +1,6 @@
+{
+  "key.totembot.record": "Record route",
+  "key.totembot.play": "Wait for raid win, then run route",
+  "key.totembot.runnow": "Run route now",
+  "category.totembot": "TotemBot"
+}
