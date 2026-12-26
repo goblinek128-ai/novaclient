@@ -191,12 +191,14 @@ public class TotemBot implements ClientModInitializer {
         // 1) butelka juz jest w slocie z nagrania
         if (isBottle(inv.getStack(bottleSlot))) {
             actualSlot = bottleSlot;
+            info(mc, "Butelka w hotbarze, slot " + (actualSlot + 1));
             return true;
         }
         // 2) butelka jest w innym slocie hotbaru
         for (int h = 0; h < 9; h++) {
             if (isBottle(inv.getStack(h))) {
                 actualSlot = h;
+                info(mc, "Butelka w hotbarze, slot " + (h + 1) + " (zamiast " + (bottleSlot + 1) + ")");
                 return true;
             }
         }
@@ -206,10 +208,12 @@ public class TotemBot implements ClientModInitializer {
                 mc.interactionManager.clickSlot(
                         p.playerScreenHandler.syncId, i, bottleSlot, SlotActionType.SWAP, p);
                 actualSlot = bottleSlot;
-                prepTicks = 6; // chwila na synchronizacje z serwerem
+                prepTicks = 10; // chwila na synchronizacje z serwerem
+                info(mc, "Butelka z ekwipunku (slot " + i + ") przeniesiona do hotbaru, slot " + (bottleSlot + 1));
                 return true;
             }
         }
+        info(mc, "Nie znalazlem Ominous Bottle ani w hotbarze, ani w ekwipunku");
         return false;
     }
 
@@ -252,7 +256,7 @@ public class TotemBot implements ClientModInitializer {
         p.setPitch(f.pitch);
 
         // gdy nagranie mialo w reku butelke, uzyj slotu, w ktorym ona teraz jest
-        int slot = (bottleSlot >= 0 && f.slot == bottleSlot) ? actualSlot : f.slot;
+        int slot = (bottleSlot >= 0 && (f.use || f.slot == bottleSlot)) ? actualSlot : f.slot;
         p.getInventory().selectedSlot = slot;
     }
 
@@ -271,6 +275,10 @@ public class TotemBot implements ClientModInitializer {
         o.sneakKey.setPressed(false);
         o.sprintKey.setPressed(false);
         o.useKey.setPressed(false);
+    }
+
+    private void info(MinecraftClient mc, String s) {
+        if (mc.player != null) mc.player.sendMessage(Text.literal("[TotemBot] " + s), false);
     }
 
     private void msg(MinecraftClient mc, String s) {
