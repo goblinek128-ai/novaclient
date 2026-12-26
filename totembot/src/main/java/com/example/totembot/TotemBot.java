@@ -3,11 +3,15 @@ package com.example.totembot;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.option.GameOptions;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.entity.effect.StatusEffects;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 
@@ -30,6 +34,16 @@ public class TotemBot implements ClientModInitializer {
     private int playIndex = 0;
     private boolean hadHero = false;
 
+    // slot hotbaru, w ktorym byla butelka podczas nagrywania (-1 = brak picia w nagraniu)
+    private int bottleSlot = -1;
+    // slot, z ktorego bot faktycznie pije w tym przebiegu
+    private int actualSlot = -1;
+    // ticki czekania po przeniesieniu butelki do hotbaru
+    private int prepTicks = 0;
+
+    // ustawiane z watku czatu gdy przyjdzie wiadomosc o osiagnieciu
+    private volatile boolean advancementSeen = false;
+
     private KeyBinding recordKey;
     private KeyBinding playKey;
     private KeyBinding runNowKey;
@@ -40,9 +54,19 @@ public class TotemBot implements ClientModInitializer {
                 new KeyBinding("key.totembot.record", GLFW.GLFW_KEY_J, "category.totembot"));
         playKey = KeyBindingHelper.registerKeyBinding(
                 new KeyBinding("key.totembot.play", GLFW.GLFW_KEY_K, "category.totembot"));
-
         runNowKey = KeyBindingHelper.registerKeyBinding(
                 new KeyBinding("key.totembot.runnow", GLFW.GLFW_KEY_L, "category.totembot"));
+
+        // wiadomosc "<gracz> has made the advancement [Hero of the Village]"
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            if (mc.player == null) return;
+            String t = message.getString();
+            boolean isHero = t.contains("Hero of the Village") || t.contains("Bohater wioski");
+            if (isHero && t.contains(mc.player.getName().getString())) {
+                advancementSeen = true;
+            }
+        });
 
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
     }
@@ -58,21 +82,22 @@ public class TotemBot implements ClientModInitializer {
         while (playKey.wasPressed()) togglePlay(mc);
         while (runNowKey.wasPressed()) runNow(mc);
 
-        // wykrycie wygranego raidu: gracz dostaje efekt Hero of the Village
+        // wygrany raid = komunikat o osiagnieciu LUB nowy efekt Hero of the Village
+        // (osiagniecie w grze wpada tylko raz na swiat, efekt wpada za kazdym razem)
         boolean hasHero = player.hasStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE);
-        boolean raidWon = hasHero && !hadHero;
+        boolean raidWon = (hasHero && !hadHero) || advancementSeen;
         hadHero = hasHero;
+        advancementSeen = false;
 
         if (state == State.WAITING && raidWon) {
-            state = State.PLAYING;
-            playIndex = 0;
             msg(mc, "Raid wygrany - ruszam trase");
+            startRun(mc, player);
         }
 
-        // zabezpieczenie: otwarty ekran (czat, GUI) zatrzymuje odtwarzanie
+        // zabezpieczenie: otwarty ekran (czat, GUI) zatrzymuje bota
         if ((state == State.PLAYING || state == State.WAITING) && mc.currentScreen != null) {
             stopPlaying(mc);
-            msg(mc, "Odtwarzanie zatrzymane (otwarty ekran)");
+            msg(mc, "Bot zatrzymany (otwarty ekran)");
             return;
         }
 
@@ -88,12 +113,17 @@ public class TotemBot implements ClientModInitializer {
     private void toggleRecord(MinecraftClient mc) {
         if (state == State.RECORDING) {
             state = State.IDLE;
+            // slot z butelka = slot z pierwszej klatki, w ktorej trzymasz PPM
+            bottleSlot = -1;
+            for (Frame f : recording) {
+                if (f.use) { bottleSlot = f.slot; break; }
+            }
             msg(mc, "Nagrano " + recording.size() + " tickow (" + recording.size() / 20 + " s)");
         } else {
             if (state == State.PLAYING || state == State.WAITING) stopPlaying(mc);
             recording.clear();
             state = State.RECORDING;
-            msg(mc, "Nagrywanie... (J aby zakonczyc)");
+            msg(mc, "Nagrywanie... (J aby zakonczyc). Trzymaj butelke w rece przy piciu.");
         }
     }
 
@@ -114,7 +144,7 @@ public class TotemBot implements ClientModInitializer {
         recording.add(f);
     }
 
-    // ---------- odtwarzanie ----------
+    // ---------- sterowanie botem ----------
 
     private void togglePlay(MinecraftClient mc) {
         if (state == State.PLAYING || state == State.WAITING) {
@@ -127,25 +157,83 @@ public class TotemBot implements ClientModInitializer {
             }
             state = State.WAITING;
             hadHero = mc.player.hasStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE);
-            msg(mc, "Czekam na wygrany raid... (K aby wylaczyc, L = ruszaj teraz)");
+            advancementSeen = false;
+            msg(mc, "Czekam na wygrany raid... (K = wylacz, L = ruszaj teraz)");
         }
     }
 
     // reczne odpalenie trasy (np. na pierwszy raz, zeby wypic pierwsza butelke)
     private void runNow(MinecraftClient mc) {
         if (recording.isEmpty() || state == State.RECORDING) return;
-        state = State.PLAYING;
-        playIndex = 0;
         msg(mc, "Ruszam trase (reczny start)");
+        startRun(mc, mc.player);
     }
 
+    private void startRun(MinecraftClient mc, ClientPlayerEntity p) {
+        playIndex = 0;
+        prepTicks = 0;
+        actualSlot = bottleSlot;
+
+        if (bottleSlot >= 0) {
+            if (!prepareBottle(mc, p)) {
+                stopPlaying(mc);
+                msg(mc, "Brak Ominous Bottle w ekwipunku - bot wylaczony");
+                return;
+            }
+        }
+        state = State.PLAYING;
+    }
+
+    // znajduje butelke w ekwipunku i w razie potrzeby przenosi ja do hotbaru
+    private boolean prepareBottle(MinecraftClient mc, ClientPlayerEntity p) {
+        var inv = p.getInventory();
+
+        // 1) butelka juz jest w slocie z nagrania
+        if (isBottle(inv.getStack(bottleSlot))) {
+            actualSlot = bottleSlot;
+            return true;
+        }
+        // 2) butelka jest w innym slocie hotbaru
+        for (int h = 0; h < 9; h++) {
+            if (isBottle(inv.getStack(h))) {
+                actualSlot = h;
+                return true;
+            }
+        }
+        // 3) butelka jest w glownym ekwipunku -> zamien ja do slotu z nagrania
+        for (int i = 9; i < 36; i++) {
+            if (isBottle(inv.getStack(i))) {
+                mc.interactionManager.clickSlot(
+                        p.playerScreenHandler.syncId, i, bottleSlot, SlotActionType.SWAP, p);
+                actualSlot = bottleSlot;
+                prepTicks = 6; // chwila na synchronizacje z serwerem
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isBottle(ItemStack s) {
+        return !s.isEmpty() && s.isOf(Items.OMINOUS_BOTTLE);
+    }
+
+    // ---------- odtwarzanie ----------
+
     private void playFrame(MinecraftClient mc, ClientPlayerEntity p) {
+        // czekamy az butelka dojdzie do hotbaru
+        if (prepTicks > 0) {
+            releaseAll(mc);
+            prepTicks--;
+            return;
+        }
+
         // koniec trasy: puszczamy klawisze i wracamy do czekania na kolejny raid
         if (playIndex >= recording.size()) {
             releaseAll(mc);
             playIndex = 0;
             state = State.WAITING;
             hadHero = p.hasStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE);
+            advancementSeen = false;
             msg(mc, "Trasa skonczona - czekam na wygrany raid");
             return;
         }
@@ -162,7 +250,10 @@ public class TotemBot implements ClientModInitializer {
         o.useKey.setPressed(f.use);
         p.setYaw(f.yaw);
         p.setPitch(f.pitch);
-        p.getInventory().selectedSlot = f.slot;
+
+        // gdy nagranie mialo w reku butelke, uzyj slotu, w ktorym ona teraz jest
+        int slot = (bottleSlot >= 0 && f.slot == bottleSlot) ? actualSlot : f.slot;
+        p.getInventory().selectedSlot = slot;
     }
 
     private void stopPlaying(MinecraftClient mc) {
@@ -183,6 +274,6 @@ public class TotemBot implements ClientModInitializer {
     }
 
     private void msg(MinecraftClient mc, String s) {
-        mc.player.sendMessage(Text.literal("[TotemBot] " + s), true);
+        if (mc.player != null) mc.player.sendMessage(Text.literal("[TotemBot] " + s), true);
     }
 }
