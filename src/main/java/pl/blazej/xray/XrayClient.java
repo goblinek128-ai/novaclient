@@ -15,7 +15,7 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
-import net.minecraft.client.render.WorldRenderer;
+import net.minecraft.client.render.VertexRendering;
 import org.lwjgl.glfw.GLFW;
 import java.util.Set;
 
@@ -50,7 +50,7 @@ public class XrayClient implements ClientModInitializer {
                 float red = block == Blocks.DIAMOND_ORE || block == Blocks.DEEPSLATE_DIAMOND_ORE ? 0.1f : 1f;
                 float green = block == Blocks.EMERALD_ORE || block == Blocks.DEEPSLATE_EMERALD_ORE ? 1f : 0.65f;
                 float blue = block == Blocks.LAPIS_ORE || block == Blocks.DEEPSLATE_LAPIS_ORE ? 1f : 0.1f;
-                WorldRenderer.drawBox(matrices, lines, box, red, green, blue, 1.0f);
+                VertexRendering.drawBox(matrices, lines, box, red, green, blue, 1.0f);
             }
         });
     }
