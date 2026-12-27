@@ -1,19 +1,24 @@
-# NOVA CLIENT
+# MineBot
 
-A clean, cosmetic client-side Fabric mod for Minecraft 1.21.4.
+Mod kliencki Fabric na Minecraft **1.21.4**. Zaznaczasz obszar, a bot go wykopuje (płynny celownik, losowe przerwy).
 
-## Build
-Requires Java 21 and Gradle 8.x.
+## Użycie
+- **Z** – otwiera GUI (Pos1–Pos4, Start, Stop, Wyczyść)
+- Komendy na czacie:
+  - `.mine pos1`, `.mine pos2` – róg obszaru (blok, na który patrzysz); po ustawieniu pos2 bot rusza sam
+  - `.mine pos3`, `.mine pos4` – drugi obszar, kopany po pierwszym
+  - `.mine start`, `.mine stop`, `.mine clear`
 
-```bash
-gradle build
+## Budowanie
+Wymagane: Java 21.
+
 ```
+gradle build        # albo ./gradlew build po dodaniu wrappera
+```
+Gotowy jar: `build/libs/minebot-1.0.0.jar` → wrzuć do `.minecraft/mods` razem z Fabric API.
 
-The output JAR is created in `build/libs/`.
+Wrapper Gradle możesz wygenerować komendą `gradle wrapper --gradle-version 8.12`.
+Po wrzuceniu na GitHuba jar buduje się też automatycznie w zakładce **Actions**.
 
-## Included in this starter
-- NOVA CLIENT title-screen button
-- NOVA information screen
-- Small cosmetic HUD label
-
-This is a fresh starter project, not a repackaged BKClient. It intentionally contains no combat, movement-cheat, bypass, or other unfair-play modules.
+## Uwaga
+Używaj na własnym świecie lub serwerach, gdzie automatyzacja jest dozwolona. Nie ma gwarancji, że anty-cheat tego nie wykryje.
