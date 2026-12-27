@@ -46,6 +46,7 @@ public class MineBotMod implements ClientModInitializer {
     static int pauseTicks = 0;
     static int reactionDelay = 0;
     static boolean pausedByOther = false;
+    static BlockPos guiLook = null; // blok, na ktory patrzyles w momencie otwarcia GUI
     static double aimOffX, aimOffY, aimOffZ;
 
     @Override
@@ -56,6 +57,7 @@ public class MineBotMod implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (openGui.wasPressed()) {
                 if (client.currentScreen == null && client.player != null) {
+                    guiLook = lookedBlock(client);
                     client.setScreen(new MineScreen());
                 }
             }
@@ -85,7 +87,7 @@ public class MineBotMod implements ClientModInitializer {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player == null) return;
         switch (arg) {
-            case "pos1", "pos2", "pos3", "pos4" -> setPos(Character.getNumericValue(arg.charAt(3)) - 1);
+            case "pos1", "pos2", "pos3", "pos4" -> setPos(Character.getNumericValue(arg.charAt(3)) - 1, lookedBlock(mc));
             case "start" -> start();
             case "stop" -> stop("Zatrzymano.");
             case "clear" -> {
@@ -96,17 +98,22 @@ public class MineBotMod implements ClientModInitializer {
         }
     }
 
-    static void setPos(int i) {
-        MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc.player == null) return;
-        // blok, na ktory patrzysz; jak nic - blok pod nogami
-        BlockPos p = mc.player.getBlockPos().down();
-        if (mc.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-            p = hit.getBlockPos();
+    /** Blok, na ktory patrzysz (zasieg 64 bloki, wiec mozna zaznaczac dalekie rogi). */
+    static BlockPos lookedBlock(MinecraftClient mc) {
+        if (mc.player == null || mc.world == null) return null;
+        HitResult hit = mc.player.raycast(64.0, 1.0f, false);
+        if (hit instanceof BlockHitResult b && b.getType() == HitResult.Type.BLOCK) return b.getBlockPos();
+        return null;
+    }
+
+    static void setPos(int i, BlockPos p) {
+        if (p == null) {
+            msg("Patrz na blok, zeby ustawic Pos" + (i + 1) + ".");
+            return;
         }
         POS[i] = p;
         msg("Pos" + (i + 1) + " = " + p.getX() + ", " + p.getY() + ", " + p.getZ());
-        // Auto-start po ustawieniu pos2 (pos1+pos2) - tak jak chciales
+        // Auto-start po ustawieniu pos2 (pos1+pos2)
         if (i == 1 && POS[0] != null) start();
     }
 
@@ -188,7 +195,7 @@ public class MineBotMod implements ClientModInitializer {
         aimOffX = (RNG.nextDouble() - 0.5) * 0.5;
         aimOffY = (RNG.nextDouble() - 0.5) * 0.5;
         aimOffZ = (RNG.nextDouble() - 0.5) * 0.5;
-        reactionDelay = 2 + RNG.nextInt(6); // "czas reakcji" miedzy blokami
+        reactionDelay = RNG.nextInt(2); // 0-1 tick miedzy blokami (Efficiency 10 = prawie natychmiast)
     }
 
     static void tickMiner(MinecraftClient mc) {
@@ -226,7 +233,7 @@ public class MineBotMod implements ClientModInitializer {
             mc.options.forwardKey.setPressed(false);
             return;
         }
-        if (RNG.nextInt(400) == 0) { pauseTicks = 8 + RNG.nextInt(35); return; }
+        if (RNG.nextInt(900) == 0) { pauseTicks = 4 + RNG.nextInt(14); return; }
 
         BlockPos[] region = regions.get(regionIndex);
 
@@ -339,8 +346,8 @@ public class MineBotMod implements ClientModInitializer {
         float dPitch = targetPitch - p.getPitch();
 
         // latwosc: ~25% roznicy na tick + szum, z limitem predkosci
-        float stepYaw = clamp(dYaw * (0.18f + RNG.nextFloat() * 0.14f), 11f) + noise();
-        float stepPitch = clamp(dPitch * (0.18f + RNG.nextFloat() * 0.14f), 8f) + noise() * 0.6f;
+        float stepYaw = clamp(dYaw * (0.40f + RNG.nextFloat() * 0.20f), 30f) + noise();
+        float stepPitch = clamp(dPitch * (0.40f + RNG.nextFloat() * 0.20f), 22f) + noise() * 0.6f;
         if (Math.abs(dYaw) < 0.4f) stepYaw = 0;
         if (Math.abs(dPitch) < 0.4f) stepPitch = 0;
 
@@ -368,10 +375,8 @@ public class MineBotMod implements ClientModInitializer {
             for (int i = 0; i < 4; i++) {
                 final int idx = i;
                 addDrawableChild(ButtonWidget.builder(Text.literal("Ustaw Pos" + (i + 1)), b -> {
-                    // w GUI nie ma celownika - bierzemy blok pod nogami
-                    BlockPos p = client.player.getBlockPos().down();
-                    POS[idx] = p;
-                    msg("Pos" + (idx + 1) + " = " + p.getX() + ", " + p.getY() + ", " + p.getZ());
+                    // blok, na ktory patrzyles przed otwarciem GUI
+                    setPos(idx, guiLook);
                 }).dimensions(cx - 100, y + i * 24, 200, 20).build());
             }
             addDrawableChild(ButtonWidget.builder(Text.literal("START"), b -> { start(); close(); })
@@ -388,6 +393,9 @@ public class MineBotMod implements ClientModInitializer {
             super.render(ctx, mouseX, mouseY, delta);
             int cx = width / 2, y = height / 2 - 90;
             ctx.drawCenteredTextWithShadow(textRenderer, "MineBot - zaznacz obszar", cx, y, 0xFFFFFF);
+            String look = guiLook == null ? "brak (patrz na blok i otworz GUI)"
+                    : guiLook.getX() + ", " + guiLook.getY() + ", " + guiLook.getZ();
+            ctx.drawCenteredTextWithShadow(textRenderer, "Patrzysz na: " + look, cx, y + 12, 0x88FF88);
             for (int i = 0; i < 4; i++) {
                 String s = POS[i] == null ? "-" : POS[i].getX() + ", " + POS[i].getY() + ", " + POS[i].getZ();
                 ctx.drawTextWithShadow(textRenderer, "P" + (i + 1) + ": " + s, cx + 108, height / 2 - 64 + i * 24, 0xAAAAAA);

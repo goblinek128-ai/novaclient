@@ -3,6 +3,7 @@
 Mod kliencki Fabric na Minecraft **1.21.4**. Zaznaczasz obszar, a bot go wykopuje (płynny celownik, losowe przerwy).
 
 ## Użycie
+- **Każdy pos** (1–4) to blok, na który patrzysz (zasięg 64 bloki). W GUI to blok, na który patrzyłeś w chwili naciśnięcia Z.
 - **Z** – otwiera GUI (Pos1–Pos4, Start, Stop, Wyczyść)
 - Komendy na czacie:
   - `.mine pos1`, `.mine pos2` – róg obszaru (blok, na który patrzysz); po ustawieniu pos2 bot rusza sam
