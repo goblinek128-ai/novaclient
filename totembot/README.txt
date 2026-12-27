@@ -10,6 +10,9 @@ K - wlacza/wylacza bota: czeka na wygrany raid, potem odtwarza trase
       3) komunikacie o osiagnieciu (wpada tylko raz na swiat).
 L - uruchom trase recznie teraz
 
+Otwarty ekran (ekwipunek, czat) nie zatrzymuje bota. Bot zatrzymuje sie tylko gdy zginiesz.
+Podczas picia Bad Omen bot czeka, jesli masz otwarty ekran (PPM nie dziala przy otwartym oknie).
+
 Uwaga: w Minecrafcie L domyslnie otwiera osiagniecia. Mod zamyka to okno przy
 recznym starcie, ale najlepiej przestaw osiagniecia na inny klawisz w Sterowaniu.
 

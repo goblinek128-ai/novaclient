@@ -107,10 +107,11 @@ public class TotemBot implements ClientModInitializer {
             startRun(mc, player);
         }
 
-        // zabezpieczenie: otwarty ekran (czat, GUI) zatrzymuje bota
-        if ((state == State.PLAYING || state == State.WAITING) && mc.currentScreen != null) {
+        // otwarty ekran (ekwipunek, czat itd.) NIE zatrzymuje bota.
+        // Jedyne zabezpieczenie: smierc gracza.
+        if ((state == State.PLAYING || state == State.WAITING) && !player.isAlive()) {
             stopPlaying(mc);
-            msg(mc, "Bot zatrzymany (otwarty ekran)");
+            msg(mc, "Bot zatrzymany (nie zyjesz)");
             return;
         }
 
@@ -345,6 +346,12 @@ public class TotemBot implements ClientModInitializer {
                 drinking = true;
                 drinkTicks = 0;
                 if (prepTicks > 0) return; // poczekaj na przeniesienie butelki
+            }
+
+            // przy otwartym ekranie gra nie obsluguje PPM - czekamy az go zamkniesz
+            if (mc.currentScreen != null) {
+                releaseAll(mc);
+                return;
             }
 
             // stoimy w miejscu, trzymamy butelke i PPM
