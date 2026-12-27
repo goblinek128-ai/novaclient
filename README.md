@@ -29,3 +29,7 @@ Używaj na własnym świecie lub serwerach, gdzie automatyzacja jest dozwolona. 
 - MineBot nie używa mixinów, więc nie koliduje z mixinami innych modów.
 - Gdy działa **TotemBot** (nagrywa / czeka / odtwarza) albo włączone są **AimAssist / FakeLag** z Nova Client, MineBot sam się pauzuje (i nie wystartuje), a po wyłączeniu wznawia.
 - Po rozłączeniu z serwerem bot zatrzymuje się i zwalnia klawisze.
+
+## Auto tool i kolejność kopania
+- Bot sam wybiera z hotbara najszybsze narzędzie do bloku (łopata do ziemi/gliny, kilof do kamienia/deepslate, siekiera do drewna). Pomija narzędzia, którym zostały ≤2 użycia.
+- Nie kopie warstwami: w zasięgu ręki wybiera odsłonięty blok najbliższy aktualnemu celownikowi (najmniejszy obrót kamery); jeśli nic nie ma w zasięgu, podchodzi do najbliższego bloku obszaru.

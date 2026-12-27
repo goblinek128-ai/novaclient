@@ -14,6 +14,8 @@ import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.entity.player.PlayerInventory;
+import net.minecraft.item.ItemStack;
 import net.minecraft.text.Text;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -170,13 +172,49 @@ public class MineBotMod implements ClientModInitializer {
                 && p.getZ() >= r[0].getZ() && p.getZ() <= r[1].getZ();
     }
 
-    /** Szuka warstwa po warstwie od gory; w warstwie wybiera najblizszy blok. */
+    /**
+     * Wybiera blok tak, zeby kamera kreclila sie jak najmniej:
+     * 1) w zasiegu reki bierze ODSLONIETY blok o najmniejszym kacie od aktualnego celownika,
+     * 2) jak nic nie ma w zasiegu - najblizszy blok z calego obszaru (bot do niego podejdzie).
+     */
     static BlockPos findTarget(MinecraftClient mc, BlockPos[] r) {
-        Vec3d eye = mc.player.getEyePos();
-        for (int y = r[1].getY(); y >= r[0].getY(); y--) {
-            BlockPos best = null;
-            double bestD = Double.MAX_VALUE;
-            for (int x = r[0].getX(); x <= r[1].getX(); x++) {
+        ClientPlayerEntity pl = mc.player;
+        Vec3d eye = pl.getEyePos();
+        Vec3d look = pl.getRotationVec(1.0f);
+        final int reach = 5;
+        final double maxDist = 4.4;
+
+        BlockPos pp = pl.getBlockPos();
+        int x0 = Math.max(r[0].getX(), pp.getX() - reach), x1 = Math.min(r[1].getX(), pp.getX() + reach);
+        int y0 = Math.max(r[0].getY(), pp.getY() - reach), y1 = Math.min(r[1].getY(), pp.getY() + reach + 1);
+        int z0 = Math.max(r[0].getZ(), pp.getZ() - reach), z1 = Math.min(r[1].getZ(), pp.getZ() + reach);
+
+        BlockPos bestExposed = null, bestAny = null;
+        double scoreExposed = -Double.MAX_VALUE, scoreAny = -Double.MAX_VALUE;
+        for (int x = x0; x <= x1; x++) {
+            for (int y = y0; y <= y1; y++) {
+                for (int z = z0; z <= z1; z++) {
+                    BlockPos p = new BlockPos(x, y, z);
+                    if (!minable(mc, p)) continue;
+                    Vec3d c = Vec3d.ofCenter(p);
+                    double d = eye.distanceTo(c);
+                    if (d > maxDist) continue;
+                    Vec3d dir = c.subtract(eye).normalize();
+                    // im wiekszy iloczyn skalarny, tym mniejszy kat obrotu kamery; male kary za dystans
+                    double score = dir.dotProduct(look) - d * 0.01;
+                    if (score > scoreAny) { scoreAny = score; bestAny = p; }
+                    if (isExposed(mc, p) && score > scoreExposed) { scoreExposed = score; bestExposed = p; }
+                }
+            }
+        }
+        if (bestExposed != null) return bestExposed;
+        if (bestAny != null) return bestAny;
+
+        // nic w zasiegu - najblizszy blok z calego obszaru
+        BlockPos best = null;
+        double bestD = Double.MAX_VALUE;
+        for (int x = r[0].getX(); x <= r[1].getX(); x++) {
+            for (int y = r[0].getY(); y <= r[1].getY(); y++) {
                 for (int z = r[0].getZ(); z <= r[1].getZ(); z++) {
                     BlockPos p = new BlockPos(x, y, z);
                     if (!minable(mc, p)) continue;
@@ -184,9 +222,40 @@ public class MineBotMod implements ClientModInitializer {
                     if (d < bestD) { bestD = d; best = p; }
                 }
             }
-            if (best != null) return best;
         }
-        return null;
+        return best;
+    }
+
+    /** Blok jest odsloniety, jesli ktorys sasiad nie jest pelnym blokiem. */
+    static boolean isExposed(MinecraftClient mc, BlockPos p) {
+        for (net.minecraft.util.math.Direction dir : net.minecraft.util.math.Direction.values()) {
+            BlockPos n = p.offset(dir);
+            if (!mc.world.getBlockState(n).isSolidBlock(mc.world, n)) return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ auto tool
+
+    /** Wybiera z hotbara narzedzie, ktore najszybciej rozwala dany blok (lopata/kilof/siekiera...). */
+    static void selectTool(MinecraftClient mc, BlockPos pos) {
+        if (mc.player == null || mc.world == null) return;
+        BlockState st = mc.world.getBlockState(pos);
+        PlayerInventory inv = mc.player.getInventory();
+        int best = inv.selectedSlot;
+        float bestSpeed = toolSpeed(inv.getStack(best), st);
+        for (int i = 0; i < 9; i++) {
+            float sp = toolSpeed(inv.getStack(i), st);
+            if (sp > bestSpeed + 0.01f) { bestSpeed = sp; best = i; }
+        }
+        if (best != inv.selectedSlot) inv.selectedSlot = best;
+    }
+
+    static float toolSpeed(ItemStack stack, BlockState st) {
+        if (stack.isEmpty()) return 1.0f;
+        // nie uzywaj narzedzia, ktore zaraz sie zepsuje
+        if (stack.isDamageable() && stack.getMaxDamage() - stack.getDamage() <= 2) return 0.0f;
+        return stack.getMiningSpeedMultiplier(st);
     }
 
     static void pickTarget(MinecraftClient mc, BlockPos p) {
@@ -195,6 +264,7 @@ public class MineBotMod implements ClientModInitializer {
         aimOffX = (RNG.nextDouble() - 0.5) * 0.5;
         aimOffY = (RNG.nextDouble() - 0.5) * 0.5;
         aimOffZ = (RNG.nextDouble() - 0.5) * 0.5;
+        selectTool(mc, p);
         reactionDelay = RNG.nextInt(2); // 0-1 tick miedzy blokami (Efficiency 10 = prawie natychmiast)
     }
 
@@ -272,6 +342,7 @@ public class MineBotMod implements ClientModInitializer {
             if (!looked.equals(target)) {
                 if (inRegion(looked, region) && minable(mc, looked)) {
                     target = looked; // cos zaslania - kop to
+                    selectTool(mc, target);
                 } else {
                     mc.options.attackKey.setPressed(false);
                     return;
