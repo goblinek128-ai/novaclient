@@ -4,10 +4,13 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import com.example.totembot.mixin.BossBarHudAccessor;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.hud.ClientBossBar;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.option.GameOptions;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -32,7 +35,9 @@ public class TotemBot implements ClientModInitializer {
     private final List<Frame> recording = new ArrayList<>();
     private State state = State.IDLE;
     private int playIndex = 0;
-    private boolean hadHero = false;
+    // sygnaly wygranego raidu (patrz detectRaidWin)
+    private int lastHeroDur = -1;
+    private boolean hadVictoryBar = false;
 
     // --- znacznik "tu pij Bad Omen" (klawisz L podczas nagrywania) ---
     private boolean pendingMark = false;
@@ -59,13 +64,13 @@ public class TotemBot implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         recordKey = KeyBindingHelper.registerKeyBinding(
-                new KeyBinding("key.totembot.record", GLFW.GLFW_KEY_J, "category.totembot"));
+                new KeyBinding("TotemBot: nagrywaj trase (start/stop)", GLFW.GLFW_KEY_J, "TotemBot"));
         playKey = KeyBindingHelper.registerKeyBinding(
-                new KeyBinding("key.totembot.play", GLFW.GLFW_KEY_K, "category.totembot"));
+                new KeyBinding("TotemBot: wlacz/wylacz bota", GLFW.GLFW_KEY_K, "TotemBot"));
         markKey = KeyBindingHelper.registerKeyBinding(
-                new KeyBinding("key.totembot.mark", GLFW.GLFW_KEY_L, "category.totembot"));
+                new KeyBinding("TotemBot: tu pij Bad Omen (przy nagrywaniu)", GLFW.GLFW_KEY_G, "TotemBot"));
         runNowKey = KeyBindingHelper.registerKeyBinding(
-                new KeyBinding("key.totembot.runnow", GLFW.GLFW_KEY_H, "category.totembot"));
+                new KeyBinding("TotemBot: ruszaj trase teraz", GLFW.GLFW_KEY_L, "TotemBot"));
 
         // wiadomosc "<gracz> has made the advancement [Hero of the Village]"
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
@@ -93,12 +98,9 @@ public class TotemBot implements ClientModInitializer {
         while (markKey.wasPressed()) markDrink(mc);
         while (runNowKey.wasPressed()) runNow(mc);
 
-        // wygrany raid = komunikat o osiagnieciu LUB nowy efekt Hero of the Village
-        // (osiagniecie w grze wpada tylko raz na swiat, efekt wpada za kazdym razem)
-        boolean hasHero = player.hasStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE);
-        boolean raidWon = (hasHero && !hadHero) || advancementSeen;
-        hadHero = hasHero;
-        advancementSeen = false;
+        // wygrany raid = pasek raidu "Victory" LUB (od)nowiony efekt Hero of the Village
+        // LUB komunikat o osiagnieciu (osiagniecie wpada tylko raz na swiat)
+        boolean raidWon = detectRaidWin(mc, player);
 
         if (state == State.WAITING && raidWon) {
             msg(mc, "Raid wygrany - ruszam trase");
@@ -119,6 +121,48 @@ public class TotemBot implements ClientModInitializer {
         }
     }
 
+    // ---------- wykrywanie wygranego raidu ----------
+
+    // czy na ekranie jest pasek raidu z napisem "Victory" (dziala w kazdym jezyku)
+    private boolean victoryBarVisible(MinecraftClient mc) {
+        String victory = Text.translatable("event.minecraft.raid.victory").getString();
+        var bars = ((BossBarHudAccessor) mc.inGameHud.getBossBarHud()).totembot$getBossBars();
+        for (ClientBossBar bar : bars.values()) {
+            if (bar.getName().getString().contains(victory)) return true;
+        }
+        return false;
+    }
+
+    private int heroDuration(ClientPlayerEntity p) {
+        StatusEffectInstance e = p.getStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE);
+        return e == null ? -1 : e.getDuration();
+    }
+
+    // zapamietaj aktualny stan sygnalow, zeby stare wartosci nie odpalily bota
+    private void syncRaidSignals(MinecraftClient mc, ClientPlayerEntity p) {
+        lastHeroDur = heroDuration(p);
+        hadVictoryBar = victoryBarVisible(mc);
+        advancementSeen = false;
+    }
+
+    // true w ticku, w ktorym pojawil sie NOWY sygnal wygranego raidu
+    private boolean detectRaidWin(MinecraftClient mc, ClientPlayerEntity p) {
+        // efekt Hero trwa 40 min, wiec przy kolejnym raidzie jest juz aktywny -
+        // wygrana to moment, w ktorym jego czas skoczyl w gore (efekt odnowiony)
+        int dur = heroDuration(p);
+        boolean heroRenewed = dur >= 0 && dur > lastHeroDur;
+        lastHeroDur = dur;
+
+        boolean bar = victoryBarVisible(mc);
+        boolean barEdge = bar && !hadVictoryBar;
+        hadVictoryBar = bar;
+
+        boolean adv = advancementSeen;
+        advancementSeen = false;
+
+        return heroRenewed || barEdge || adv;
+    }
+
     // ---------- nagrywanie ----------
 
     private void toggleRecord(MinecraftClient mc) {
@@ -134,7 +178,7 @@ public class TotemBot implements ClientModInitializer {
                 for (Frame f : recording) {
                     if (f.use) { bottleSlot = f.slot; break; }
                 }
-                msg(mc, "Nagrano " + recording.size() + " tickow (bez znacznika L - pije tak jak nagrano)");
+                msg(mc, "Nagrano " + recording.size() + " tickow (bez znacznika G - pije tak jak nagrano)");
             }
         } else {
             if (state == State.PLAYING || state == State.WAITING) stopPlaying(mc);
@@ -142,14 +186,14 @@ public class TotemBot implements ClientModInitializer {
             drinkIndex = -1;
             pendingMark = false;
             state = State.RECORDING;
-            msg(mc, "Nagrywanie... L = tu pij Bad Omen, J = koniec");
+            msg(mc, "Nagrywanie... G = tu pij Bad Omen, J = koniec");
         }
     }
 
-    // klawisz L: zaznacza moment picia (tylko podczas nagrywania)
+    // klawisz G: zaznacza moment picia (tylko podczas nagrywania)
     private void markDrink(MinecraftClient mc) {
         if (state != State.RECORDING) {
-            info(mc, "L dziala podczas nagrywania: wcisnij w momencie, w ktorym bot ma pic Bad Omen");
+            info(mc, "G dziala podczas nagrywania: wcisnij w momencie, w ktorym bot ma pic Bad Omen");
             return;
         }
         if (drinkIndex >= 0) {
@@ -193,14 +237,17 @@ public class TotemBot implements ClientModInitializer {
                 return;
             }
             state = State.WAITING;
-            hadHero = mc.player.hasStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE);
-            advancementSeen = false;
-            msg(mc, "Czekam na wygrany raid... (K = wylacz, H = ruszaj teraz)");
+            syncRaidSignals(mc, mc.player);
+            msg(mc, "Czekam na wygrany raid... (K = wylacz, L = ruszaj teraz)");
         }
     }
 
     // reczne odpalenie trasy (np. na pierwszy raz, zeby wypic pierwsza butelke)
     private void runNow(MinecraftClient mc) {
+        // w vanilli L otwiera okno osiagniec - zamykamy je, zeby nie zatrzymalo bota
+        if (mc.currentScreen instanceof net.minecraft.client.gui.screen.advancement.AdvancementsScreen) {
+            mc.setScreen(null);
+        }
         if (recording.isEmpty() || state == State.RECORDING) return;
         msg(mc, "Ruszam trase (reczny start)");
         startRun(mc, mc.player);
@@ -279,8 +326,7 @@ public class TotemBot implements ClientModInitializer {
             releaseAll(mc);
             playIndex = 0;
             state = State.WAITING;
-            hadHero = p.hasStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE);
-            advancementSeen = false;
+            syncRaidSignals(mc, p);
             msg(mc, "Trasa skonczona - czekam na wygrany raid");
             return;
         }

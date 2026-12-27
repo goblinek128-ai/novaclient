@@ -6,11 +6,16 @@
   "description": "Nagrywa i powtarza trase na totemiarce.",
   "environment": "client",
   "entrypoints": {
-    "client": ["com.example.totembot.TotemBot"]
+    "client": [
+      "com.example.totembot.TotemBot"
+    ]
   },
   "depends": {
     "fabricloader": ">=0.16.0",
     "minecraft": "1.21.4",
     "fabric-api": "*"
-  }
+  },
+  "mixins": [
+    "totembot.mixins.json"
+  ]
 }
