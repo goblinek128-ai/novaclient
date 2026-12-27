@@ -2,6 +2,8 @@ package pl.minebot;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.minecraft.block.BlockState;
@@ -20,6 +22,8 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import org.lwjgl.glfw.GLFW;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -41,12 +45,13 @@ public class MineBotMod implements ClientModInitializer {
     static BlockPos target = null;
     static int pauseTicks = 0;
     static int reactionDelay = 0;
+    static boolean pausedByOther = false;
     static double aimOffX, aimOffY, aimOffZ;
 
     @Override
     public void onInitializeClient() {
         openGui = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "Otworz MineBot GUI", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_Z, "MineBot"));
+                "key.minebot.gui", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_Z, "category.minebot"));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (openGui.wasPressed()) {
@@ -55,6 +60,15 @@ public class MineBotMod implements ClientModInitializer {
                 }
             }
             tickMiner(client);
+        });
+
+        // Po wyjsciu z serwera/swiata zawsze zatrzymaj bota i zwolnij klawisze
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            active = false;
+            target = null;
+            client.options.attackKey.setPressed(false);
+            client.options.forwardKey.setPressed(false);
+            client.options.jumpKey.setPressed(false);
         });
 
         // Komendy pisane z kropka, np. ".mine pos1" albo ".mine pos 1"
@@ -102,6 +116,11 @@ public class MineBotMod implements ClientModInitializer {
         if (POS[2] != null && POS[3] != null) regions.add(box(POS[2], POS[3]));
         if (regions.isEmpty()) {
             msg("Najpierw zaznacz pos1 i pos2.");
+            return;
+        }
+        String c = conflict();
+        if (c != null) {
+            msg("Nie startuje - koliduje z: " + c + ". Wylacz to i sprobuj ponownie.");
             return;
         }
         regionIndex = 0;
@@ -182,6 +201,24 @@ public class MineBotMod implements ClientModInitializer {
             return;
         }
 
+        // inne mody (TotemBot / AimAssist / FakeLag z Nova) - ustepujemy im, zeby sie nie gryzly
+        if (player.age % 10 == 0) {
+            String c = conflict();
+            if (c != null) {
+                if (!pausedByOther) msg("Pauza - aktywne: " + c + ". Wylacz to, a ruszę dalej.");
+                pausedByOther = true;
+            } else {
+                if (pausedByOther) msg("Wznawiam kopanie.");
+                pausedByOther = false;
+            }
+        }
+        if (pausedByOther) {
+            mc.options.attackKey.setPressed(false);
+            mc.options.forwardKey.setPressed(false);
+            mc.options.jumpKey.setPressed(false);
+            return;
+        }
+
         // losowe krotkie przerwy jak u czlowieka
         if (pauseTicks > 0) {
             pauseTicks--;
@@ -237,6 +274,56 @@ public class MineBotMod implements ClientModInitializer {
         } else {
             mc.options.attackKey.setPressed(false);
         }
+    }
+
+
+    // ------------------------------------------------------------------ zgodnosc z innymi modami
+
+    /** Zwraca nazwe kolidujacego moda albo null. Wszystko przez refleksje - bez twardych zaleznosci. */
+    static String conflict() {
+        // TotemBot: koliduje gdy nagrywa / czeka / odtwarza trase
+        try {
+            if (FabricLoader.getInstance().isModLoaded("totembot")) {
+                for (net.fabricmc.api.ClientModInitializer e : FabricLoader.getInstance()
+                        .getEntrypoints("client", net.fabricmc.api.ClientModInitializer.class)) {
+                    if (e.getClass().getName().equals("com.example.totembot.TotemBot")) {
+                        Field f = e.getClass().getDeclaredField("state");
+                        f.setAccessible(true);
+                        Object v = f.get(e);
+                        if (v != null && !v.toString().equals("IDLE")) return "TotemBot (" + v + ")";
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+
+        // Nova Client: AimAssist steruje obrotem glowy, FakeLag trzyma pakiety - oba psuja kopanie
+        try {
+            if (FabricLoader.getInstance().isModLoaded("novaclient")) {
+                Class<?> mm = Class.forName("com.nova.client.module.ModuleManager", true,
+                        MineBotMod.class.getClassLoader());
+                Field f = mm.getDeclaredField("MODULES");
+                f.setAccessible(true);
+                for (Object m : (List<?>) f.get(null)) {
+                    String n = m.getClass().getSimpleName();
+                    if (n.equals("AimAssist") || n.equals("FakeLag")) {
+                        Method is = findMethod(m.getClass(), "isEnabled");
+                        if (is != null && Boolean.TRUE.equals(is.invoke(m))) return "Nova " + n;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    static Method findMethod(Class<?> c, String name) {
+        for (; c != null; c = c.getSuperclass()) {
+            try {
+                Method m = c.getDeclaredMethod(name);
+                m.setAccessible(true);
+                return m;
+            } catch (NoSuchMethodException ignored) { }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ plynny celownik

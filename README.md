@@ -22,3 +22,9 @@ Po wrzuceniu na GitHuba jar buduje się też automatycznie w zakładce **Actions
 
 ## Uwaga
 Używaj na własnym świecie lub serwerach, gdzie automatyzacja jest dozwolona. Nie ma gwarancji, że anty-cheat tego nie wykryje.
+
+## Zgodność z innymi modami
+- Klawisz **Z** jest wolny w Nova Client (GUI na Right Shift) i TotemBot (G / J / K / L).
+- MineBot nie używa mixinów, więc nie koliduje z mixinami innych modów.
+- Gdy działa **TotemBot** (nagrywa / czeka / odtwarza) albo włączone są **AimAssist / FakeLag** z Nova Client, MineBot sam się pauzuje (i nie wystartuje), a po wyłączeniu wznawia.
+- Po rozłączeniu z serwerem bot zatrzymuje się i zwalnia klawisze.
