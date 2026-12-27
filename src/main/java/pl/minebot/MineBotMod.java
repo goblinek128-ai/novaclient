@@ -48,6 +48,9 @@ public class MineBotMod implements ClientModInitializer {
     static int pauseTicks = 0;
     static int reactionDelay = 0;
     static boolean pausedByOther = false;
+    static final java.util.Set<BlockPos> blacklist = new java.util.HashSet<>(); // bloki, ktorych sie nie da ruszyc
+    static int targetTicks = 0;      // ile ticków probujemy ten sam blok
+    static boolean debug = false;
     static BlockPos guiLook = null; // blok, na ktory patrzyles w momencie otwarcia GUI
     static double aimOffX, aimOffY, aimOffZ;
 
@@ -92,6 +95,7 @@ public class MineBotMod implements ClientModInitializer {
             case "pos1", "pos2", "pos3", "pos4" -> setPos(Character.getNumericValue(arg.charAt(3)) - 1, lookedBlock(mc));
             case "start" -> start();
             case "stop" -> stop("Zatrzymano.");
+            case "debug" -> { debug = !debug; msg("Debug: " + (debug ? "ON" : "OFF")); }
             case "clear" -> {
                 for (int i = 0; i < 4; i++) POS[i] = null;
                 msg("Wyczyszczono zaznaczenie.");
@@ -134,6 +138,8 @@ public class MineBotMod implements ClientModInitializer {
         }
         regionIndex = 0;
         target = null;
+        blacklist.clear();
+        targetTicks = 0;
         active = true;
         msg("Start! Obszarow do wykopania: " + regions.size());
     }
@@ -182,7 +188,7 @@ public class MineBotMod implements ClientModInitializer {
         Vec3d eye = pl.getEyePos();
         Vec3d look = pl.getRotationVec(1.0f);
         final int reach = 5;
-        final double maxDist = 4.4;
+        final double maxDist = 4.1;
 
         BlockPos pp = pl.getBlockPos();
         int x0 = Math.max(r[0].getX(), pp.getX() - reach), x1 = Math.min(r[1].getX(), pp.getX() + reach);
@@ -195,7 +201,7 @@ public class MineBotMod implements ClientModInitializer {
             for (int y = y0; y <= y1; y++) {
                 for (int z = z0; z <= z1; z++) {
                     BlockPos p = new BlockPos(x, y, z);
-                    if (!minable(mc, p)) continue;
+                    if (!minable(mc, p) || blacklist.contains(p)) continue;
                     Vec3d c = Vec3d.ofCenter(p);
                     double d = eye.distanceTo(c);
                     if (d > maxDist) continue;
@@ -217,7 +223,7 @@ public class MineBotMod implements ClientModInitializer {
             for (int y = r[0].getY(); y <= r[1].getY(); y++) {
                 for (int z = r[0].getZ(); z <= r[1].getZ(); z++) {
                     BlockPos p = new BlockPos(x, y, z);
-                    if (!minable(mc, p)) continue;
+                    if (!minable(mc, p) || blacklist.contains(p)) continue;
                     double d = eye.squaredDistanceTo(Vec3d.ofCenter(p));
                     if (d < bestD) { bestD = d; best = p; }
                 }
@@ -265,6 +271,7 @@ public class MineBotMod implements ClientModInitializer {
         aimOffY = (RNG.nextDouble() - 0.5) * 0.5;
         aimOffZ = (RNG.nextDouble() - 0.5) * 0.5;
         selectTool(mc, p);
+        targetTicks = 0;
         reactionDelay = RNG.nextInt(2); // 0-1 tick miedzy blokami (Efficiency 10 = prawie natychmiast)
     }
 
@@ -307,11 +314,12 @@ public class MineBotMod implements ClientModInitializer {
 
         BlockPos[] region = regions.get(regionIndex);
 
-        if (target == null || !minable(mc, target) || !inRegion(target, region)) {
+        if (target == null || !minable(mc, target) || !inRegion(target, region) || blacklist.contains(target)) {
             BlockPos next = findTarget(mc, region);
             if (next == null) {
                 regionIndex++;
                 if (regionIndex >= regions.size()) { stop("Skonczone! Obszar wykopany."); return; }
+                blacklist.clear();
                 msg("Nastepny obszar...");
                 return;
             }
@@ -321,39 +329,73 @@ public class MineBotMod implements ClientModInitializer {
         if (reactionDelay > 0) { reactionDelay--; mc.options.attackKey.setPressed(false); return; }
 
         Vec3d eye = player.getEyePos();
-        Vec3d aim = Vec3d.ofCenter(target).add(aimOffX, aimOffY, aimOffZ);
         double dist = eye.distanceTo(Vec3d.ofCenter(target));
 
-        smoothLookAt(mc, aim);
-
-        if (dist > 4.2) {
-            // za daleko - idz w strone bloku
+        if (dist > 4.3) {
+            // za daleko - obroc sie w strone bloku i idz
+            smoothLookAt(mc, Vec3d.ofCenter(target).add(aimOffX, aimOffY, aimOffZ));
             mc.options.attackKey.setPressed(false);
             mc.options.forwardKey.setPressed(true);
             mc.options.jumpKey.setPressed(player.horizontalCollision && player.isOnGround());
+            debugInfo(mc, "idzie", dist);
             return;
         }
         mc.options.forwardKey.setPressed(false);
         mc.options.jumpKey.setPressed(false);
 
-        // kopiemy tylko jesli celownik faktycznie jest na bloku (zwykle klikniecie, bez omijania vanilli)
+        // na co patrzy celownik?
+        BlockPos looked = null;
         if (mc.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-            BlockPos looked = hit.getBlockPos();
-            if (!looked.equals(target)) {
-                if (inRegion(looked, region) && minable(mc, looked)) {
-                    target = looked; // cos zaslania - kop to
-                    selectTool(mc, target);
-                } else {
-                    mc.options.attackKey.setPressed(false);
-                    return;
-                }
-            }
+            looked = hit.getBlockPos();
+        }
+
+        if (looked != null && !looked.equals(target) && inRegion(looked, region) && minable(mc, looked)) {
+            // cos zaslania wybrany blok - kop to zamiast tego
+            target = looked;
+            selectTool(mc, target);
+        }
+
+        if (looked != null && looked.equals(target)) {
+            // celownik juz jest na celu: NIE kreć kamera, tylko kop
             mc.options.attackKey.setPressed(true);
+            targetTicks++;
+            debugInfo(mc, "kopie", dist);
         } else {
+            // dopiero teraz obracamy kamere do celu
+            mc.options.attackKey.setPressed(false);
+            smoothLookAt(mc, aimPoint(mc, target));
+            targetTicks++;
+            debugInfo(mc, "celuje", dist);
+        }
+
+        // utknelismy na tym bloku (np. zaslania go cos spoza obszaru) - pomin go
+        if (targetTicks > 100) {
+            blacklist.add(target);
+            target = null;
+            targetTicks = 0;
             mc.options.attackKey.setPressed(false);
         }
     }
 
+    /** Punkt celowania: srodek sciany bloku zwroconej do gracza (+ drobny losowy szum). */
+    static Vec3d aimPoint(MinecraftClient mc, BlockPos t) {
+        Vec3d c = Vec3d.ofCenter(t);
+        Vec3d toEye = mc.player.getEyePos().subtract(c);
+        double ax = Math.abs(toEye.x), ay = Math.abs(toEye.y), az = Math.abs(toEye.z);
+        double nx = aimOffX * 0.4, ny = aimOffY * 0.4, nz = aimOffZ * 0.4;
+        if (ay >= ax && ay >= az) return c.add(nx, Math.signum(toEye.y) * 0.4, nz);
+        if (ax >= az) return c.add(Math.signum(toEye.x) * 0.4, ny, nz);
+        return c.add(nx, ny, Math.signum(toEye.z) * 0.4);
+    }
+
+    static void debugInfo(MinecraftClient mc, String state, double dist) {
+        if (!debug || mc.player.age % 10 != 0) return;
+        String cross = (mc.crosshairTarget instanceof BlockHitResult h && h.getType() == HitResult.Type.BLOCK)
+                ? h.getBlockPos().toShortString() : "-";
+        mc.player.sendMessage(Text.literal("[MineBot] " + state + " cel=" + target.toShortString()
+                + " d=" + String.format("%.1f", dist) + " celownik=" + cross
+                + " proby=" + targetTicks + " czarna=" + blacklist.size()), true);
+    }
 
     // ------------------------------------------------------------------ zgodnosc z innymi modami
 
@@ -414,6 +456,7 @@ public class MineBotMod implements ClientModInitializer {
         float targetPitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
 
         float dYaw = MathHelper.wrapDegrees(targetYaw - p.getYaw());
+        if (Math.hypot(dx, dz) < 0.7) dYaw = 0f; // cel pod/nad nogami - yaw jest wtedy niestabilny, nie kreć
         float dPitch = targetPitch - p.getPitch();
 
         // latwosc: ~25% roznicy na tick + szum, z limitem predkosci
