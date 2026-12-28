@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "minebot",
+  "version": "${version}",
+  "name": "MineBot",
+  "description": "Zaznacz obszar (.mine pos1/pos2) i bot go wykopie. GUI pod klawiszem Z.",
+  "authors": ["you"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["pl.minebot.MineBotMod"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.4",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
