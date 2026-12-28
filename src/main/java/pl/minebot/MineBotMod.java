@@ -51,6 +51,9 @@ public class MineBotMod implements ClientModInitializer {
     static final java.util.Set<BlockPos> blacklist = new java.util.HashSet<>(); // bloki, ktorych sie nie da ruszyc
     static int targetTicks = 0;      // ile ticków probujemy ten sam blok
     static boolean debug = false;
+    static BlockPos lastDig = null;
+    static Vec3d stuckPos = null;    // pozycja z ostatniego sprawdzenia "czy sie ruszamy"
+    static int stuckChecks = 0;      // ile kolejnych sprawdzen bez ruchu i bez kopania
     static BlockPos guiLook = null; // blok, na ktory patrzyles w momencie otwarcia GUI
     static double aimOffX, aimOffY, aimOffZ;
 
@@ -272,6 +275,8 @@ public class MineBotMod implements ClientModInitializer {
         aimOffZ = (RNG.nextDouble() - 0.5) * 0.5;
         selectTool(mc, p);
         targetTicks = 0;
+        stuckPos = null;
+        stuckChecks = 0;
         reactionDelay = RNG.nextInt(2); // 0-1 tick miedzy blokami (Efficiency 10 = prawie natychmiast)
     }
 
@@ -332,12 +337,50 @@ public class MineBotMod implements ClientModInitializer {
         double dist = eye.distanceTo(Vec3d.ofCenter(target));
 
         if (dist > 4.3) {
-            // za daleko - obroc sie w strone bloku i idz
+            // cel za daleko: obroc sie do niego, a po drodze KOP to, co stoi na przeszkodzie (w obszarze)
             smoothLookAt(mc, Vec3d.ofCenter(target).add(aimOffX, aimOffY, aimOffZ));
-            mc.options.attackKey.setPressed(false);
-            mc.options.forwardKey.setPressed(true);
-            mc.options.jumpKey.setPressed(player.horizontalCollision && player.isOnGround());
-            debugInfo(mc, "idzie", dist);
+
+            BlockPos ahead = null;
+            if (mc.crosshairTarget instanceof BlockHitResult h && h.getType() == HitResult.Type.BLOCK) {
+                ahead = h.getBlockPos();
+            }
+            Vec3d tc = Vec3d.ofCenter(target);
+            double hd = Math.hypot(tc.x - eye.x, tc.z - eye.z);
+            double dy = tc.y - eye.y;
+            boolean mostlyVertical = Math.abs(dy) > hd;      // cel glownie nad/pod nami - chodzenie nic nie da
+            boolean blocked = player.horizontalCollision || mostlyVertical;
+            boolean digging = false;
+
+            if (ahead != null && inRegion(ahead, region) && minable(mc, ahead)
+                    && eye.distanceTo(Vec3d.ofCenter(ahead)) < 4.3 && (blocked || eye.distanceTo(Vec3d.ofCenter(ahead)) < 2.5)) {
+                if (!ahead.equals(lastDig)) { selectTool(mc, ahead); lastDig = ahead; }
+                mc.options.attackKey.setPressed(true);
+                mc.options.forwardKey.setPressed(false);
+                digging = true;
+            } else {
+                mc.options.attackKey.setPressed(false);
+                mc.options.forwardKey.setPressed(!mostlyVertical);
+            }
+            mc.options.jumpKey.setPressed(!digging && player.horizontalCollision && player.isOnGround());
+
+            // co ~20 tickow sprawdz, czy sie w ogole ruszamy albo kopiemy; jak nie - pomin ten cel
+            if (player.age % 20 == 0) {
+                Vec3d now = player.getPos();
+                if (!digging && stuckPos != null && now.distanceTo(stuckPos) < 0.3) stuckChecks++;
+                else stuckChecks = 0;
+                stuckPos = now;
+                if (stuckChecks >= 3) {
+                    blacklist.add(target);
+                    target = null;
+                    stuckChecks = 0;
+                    stuckPos = null;
+                    mc.options.forwardKey.setPressed(false);
+                    mc.options.jumpKey.setPressed(false);
+                    mc.options.attackKey.setPressed(false);
+                    return;
+                }
+            }
+            debugInfo(mc, digging ? "kopie droge" : "idzie", dist);
             return;
         }
         mc.options.forwardKey.setPressed(false);

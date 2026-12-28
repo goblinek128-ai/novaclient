@@ -36,3 +36,6 @@ Używaj na własnym świecie lub serwerach, gdzie automatyzacja jest dozwolona. 
 
 ## Diagnostyka
 `.mine debug` – pokazuje nad paskiem życia co 0,5 s: stan (idzie / celuje / kopie), cel, dystans, na co patrzy celownik i ile prób. Jeśli bot utknie na bloku >5 s, pomija go (czarna lista).
+
+## Dojście do dalekich bloków
+Gdy w zasięgu nie ma już bloków, bot idzie do najbliższego, a po drodze **kopie to, co mu blokuje drogę** (jeśli leży w zaznaczonym obszarze). Gdy cel jest głównie nad/pod nim albo bot stoi w miejscu >3 s bez kopania, pomija ten blok (czarna lista).
