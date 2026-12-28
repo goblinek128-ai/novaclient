@@ -1,6 +1,6 @@
 # NovaMarket
 
-Standalone Fabric client mod project, based on the AutoMarket feature concepts found in the supplied BK Client source.
+Standalone Fabric client mod containing only the AutoMarket feature. The screen uses a compact two-panel layout based on the AutoMarket screen structure in the supplied source: a market/rules panel on the left and module settings on the right. All visible client branding is **NovaMarket**; no BK Client branding or other client modules are included.
 
 ## Target
 - Minecraft 1.21.4
@@ -8,26 +8,15 @@ Standalone Fabric client mod project, based on the AutoMarket feature concepts f
 - Fabric Loader 0.16.14+
 - Fabric API
 
-## Build locally
-Install Java 21 and Gradle 8.12, then run:
+## Build
+Push the contents of this folder to a GitHub repository. GitHub Actions runs `clean build` and uploads the compiled JAR as an artifact. Download it from **Actions → Build NovaMarket → Artifacts**.
 
-```bash
-gradle --no-daemon clean build
-```
+## Controls
+- Right Shift: open NovaMarket
+- Add an item name and maximum price to create a rule
+- Search configured rules
+- Click the × at the right of a rule to remove it
+- AutoMarket and AutoBuy have separate toggles; AutoBuy starts disabled
+- Settings are stored in `.minecraft/config/novamarket.json`
 
-The compiled mod JAR is placed in `build/libs/`.
-
-## Build on GitHub
-1. Upload the contents of this folder to a GitHub repository (keep `.github/workflows/build.yml`).
-2. Push to the `main` or `master` branch, or open **Actions** and run **Build NovaMarket** manually.
-3. Open the completed workflow run.
-4. Download the **NovaMarket-...** artifact from the Artifacts section. Extract the ZIP to get the `.jar` file.
-
-## Controls and settings
-- Press Right Shift to open NovaMarket.
-- Add an item-name substring and a maximum price.
-- AutoMarket scans an open handled container for matching offers.
-- Auto-buy is a separate opt-in toggle and is OFF by default.
-- Settings are stored in `.minecraft/config/novamarket.json`.
-
-This is a clean standalone implementation, not a byte-for-byte extraction of BK Client. Advanced server-specific handlers, webhook integrations, profiles, and the original UI are not included.
+This is a standalone implementation with a recreated screen layout, not a byte-for-byte copy of the original client's proprietary UI framework or all of its server-specific handlers. Build has not yet been verified locally because Gradle is unavailable in the current environment.
