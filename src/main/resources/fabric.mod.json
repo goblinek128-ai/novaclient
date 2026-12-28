@@ -1,10 +1,23 @@
 {
   "schemaVersion": 1,
-  "id": "novamarket",
+  "id": "novaclient",
   "version": "${version}",
-  "name": "NovaMarket",
-  "description": "Standalone Auto Market utility for Minecraft 1.21.4.",
+  "name": "Nova Client",
+  "description": "Nova Client 1.0.2 with FastPlace module.",
   "environment": "client",
-  "entrypoints": { "client": ["pl.novamarket.NovaMarket"] },
-  "depends": { "fabricloader": ">=0.16.14", "minecraft": "~1.21.4", "java": ">=21", "fabric-api": "*" }
+  "entrypoints": {
+    "client": [
+      "com.nova.client.NovaClient"
+    ]
+  },
+  "mixins": [
+    "novaclient-v2.mixins.json",
+    "novaclient-fastplace.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.4",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
 }

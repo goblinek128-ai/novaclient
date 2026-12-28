@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.nova.client.mixinv2",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ModuleManagerFastPlaceMixin",
+    "FastPlaceMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
