@@ -1,19 +1,10 @@
 {
   "schemaVersion": 1,
-  "id": "minebot",
+  "id": "novamarket",
   "version": "${version}",
-  "name": "MineBot",
-  "description": "Zaznacz obszar (.mine pos1/pos2) i bot go wykopie. GUI pod klawiszem Z.",
-  "authors": ["you"],
-  "license": "MIT",
+  "name": "NovaMarket",
+  "description": "Standalone Auto Market utility for Minecraft 1.21.4.",
   "environment": "client",
-  "entrypoints": {
-    "client": ["pl.minebot.MineBotMod"]
-  },
-  "depends": {
-    "fabricloader": ">=0.16.0",
-    "minecraft": "~1.21.4",
-    "java": ">=21",
-    "fabric-api": "*"
-  }
+  "entrypoints": { "client": ["pl.novamarket.NovaMarket"] },
+  "depends": { "fabricloader": ">=0.16.14", "minecraft": "~1.21.4", "java": ">=21", "fabric-api": "*" }
 }
